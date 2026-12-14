@@ -6,8 +6,10 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
 use App\Models\Company;
 use App\Models\Branch;
+use App\Models\Task;
 use App\Policies\CompanyPolicy;
 use App\Policies\BranchPolicy;
+use App\Policies\TaskPolicy;
 
 class AuthServiceProvider extends ServiceProvider
 {
@@ -19,6 +21,7 @@ class AuthServiceProvider extends ServiceProvider
     protected $policies = [
         Company::class => CompanyPolicy::class,
         Branch::class  => BranchPolicy::class,
+        Task::class    => TaskPolicy::class,
     ];
 
     /**
