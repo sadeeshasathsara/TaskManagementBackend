@@ -56,9 +56,11 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     // Task Management
-    Route::prefix('tasks')->group(function () {
-        Route::get('/lookups', [TaskController::class, 'lookups']);
-        Route::patch('/{task}/status', [TaskController::class, 'updateStatus']);
+    Route::middleware(['role:Super Admin|Company Admin|Supervisor'])->group(function () {
+        Route::prefix('tasks')->group(function () {
+            Route::get('/lookups', [TaskController::class, 'lookups']);
+            Route::patch('/{task}/status', [TaskController::class, 'updateStatus']);
+        });
+        Route::apiResource('tasks', TaskController::class)->names('api.tasks');
     });
-    Route::apiResource('tasks', TaskController::class)->names('api.tasks');
 });
