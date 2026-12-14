@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\BranchController;
 use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\PermissionController;
 use App\Http\Controllers\Api\RoleController;
+use App\Http\Controllers\Api\TaskController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -53,4 +54,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/', [PermissionController::class, 'store']);
         Route::delete('/{permission}', [PermissionController::class, 'destroy']);
     });
+
+    // Task Management
+    Route::prefix('tasks')->group(function () {
+        Route::get('/lookups', [TaskController::class, 'lookups']);
+        Route::patch('/{task}/status', [TaskController::class, 'updateStatus']);
+    });
+    Route::apiResource('tasks', TaskController::class)->names('api.tasks');
 });
