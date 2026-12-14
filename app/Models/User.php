@@ -82,6 +82,12 @@ class User extends Authenticatable
         return $this->belongsTo(Branch::class);
     }
 
+    public function tasks()
+    {
+        return $this->belongsToMany(Task::class, 'task_user', 'user_id', 'task_id')
+            ->withTimestamps();
+    }
+
     /**
      * Send the password reset notification using the external mail service.
      *

@@ -28,13 +28,28 @@ class TaskController extends Controller
         $authUser = $request->user();
         $isSuperAdmin = $authUser && $authUser->hasRole('Super Admin');
 
-        $query = Task::with(self::RELATIONS);
+        $baseScope = Task::query();
 
         if (! $isSuperAdmin) {
-            $query->where('company_id', $authUser->company_id);
+            $baseScope->where('company_id', $authUser->company_id);
         } elseif ($request->filled('company_id')) {
-            $query->where('company_id', $request->company_id);
+            $baseScope->where('company_id', $request->company_id);
         }
+
+        $statsRow = (clone $baseScope)->selectRaw("
+            COUNT(*) AS total_tasks,
+            SUM(CASE WHEN status != ? THEN 1 ELSE 0 END) AS active_tasks,
+            SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS completed_tasks,
+            SUM(CASE WHEN allocation_mode = ? THEN 1 ELSE 0 END) AS team_tasks,
+            COALESCE(SUM(quantity), 0) AS total_quantity,
+            COALESCE(SUM(rate * quantity), 0) AS total_value
+        ", [
+            Task::STATUS_COMPLETED,
+            Task::STATUS_COMPLETED,
+            Task::MODE_TEAM,
+        ])->first();
+
+        $query = (clone $baseScope)->with(self::RELATIONS);
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
@@ -55,13 +70,21 @@ class TaskController extends Controller
             });
         }
 
-        $perPage = min((int) $request->input('per_page', 20), 100);
+        $perPage = min((int) $request->input('per_page', 15), 100);
         $tasks = $query->latest()->paginate($perPage);
 
         return response()->json([
             'success'    => true,
             'message'    => 'Tasks retrieved successfully.',
             'data'       => $tasks->items(),
+            'summary'    => [
+                'total_tasks'     => (int) ($statsRow->total_tasks ?? 0),
+                'active_tasks'    => (int) ($statsRow->active_tasks ?? 0),
+                'completed_tasks' => (int) ($statsRow->completed_tasks ?? 0),
+                'team_tasks'      => (int) ($statsRow->team_tasks ?? 0),
+                'total_quantity'  => (int) ($statsRow->total_quantity ?? 0),
+                'total_value'     => round((float) ($statsRow->total_value ?? 0), 2),
+            ],
             'pagination' => [
                 'current_page' => $tasks->currentPage(),
                 'per_page'     => $tasks->perPage(),
@@ -83,10 +106,26 @@ class TaskController extends Controller
             : $authUser->company_id;
 
         $query = User::with(['roles:id,name', 'branch:id,name', 'company:id,name'])
-            ->where('is_active', true);
+            ->withCount([
+                'tasks as active_tasks_count' => function ($q) {
+                    $q->where('status', '!=', Task::STATUS_COMPLETED);
+                },
+            ])
+            ->where('is_active', true)
+            ->where('id', '!=', $authUser->id);
 
         if ($companyId) {
             $query->where('company_id', $companyId);
+        }
+
+        if (! $isSuperAdmin) {
+            if (empty($authUser->branch_id)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where('branch_id', $authUser->branch_id);
+            }
+        } elseif ($request->filled('branch_id')) {
+            $query->where('branch_id', $request->branch_id);
         }
 
         if ($request->filled('role')) {
@@ -146,18 +185,33 @@ class TaskController extends Controller
             ], 422);
         }
 
-        $employeeIds = array_values(array_unique($validated['employee_ids']));
+        $employeeIds = array_values(array_unique(array_map('intval', $validated['employee_ids'])));
+
+        if (in_array((int) $authUser->id, $employeeIds, true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You cannot allocate yourself to a task.',
+            ], 422);
+        }
 
         if (! $isSuperAdmin) {
-            $validCount = User::whereIn('id', $employeeIds)
+            $empQuery = User::whereIn('id', $employeeIds)
                 ->where('company_id', $companyId)
-                ->where('is_active', true)
-                ->count();
+                ->where('is_active', true);
 
-            if ($validCount !== count($employeeIds)) {
+            if (empty($authUser->branch_id)) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'All allocated employees must be active members of your company.',
+                    'message' => 'Branch assignment is required to allocate employees.',
+                ], 422);
+            }
+
+            $empQuery->where('branch_id', $authUser->branch_id);
+
+            if ($empQuery->count() !== count($employeeIds)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'All allocated employees must be active members of your branch.',
                 ], 422);
             }
         }
@@ -225,18 +279,33 @@ class TaskController extends Controller
             'employee_ids.*' => ['integer', 'distinct', 'exists:users,id'],
         ]);
 
-        $employeeIds = array_values(array_unique($validated['employee_ids']));
+        $employeeIds = array_values(array_unique(array_map('intval', $validated['employee_ids'])));
+
+        if (in_array((int) $authUser->id, $employeeIds, true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You cannot allocate yourself to a task.',
+            ], 422);
+        }
 
         if (! $isSuperAdmin) {
-            $validCount = User::whereIn('id', $employeeIds)
+            $empQuery = User::whereIn('id', $employeeIds)
                 ->where('company_id', $task->company_id)
-                ->where('is_active', true)
-                ->count();
+                ->where('is_active', true);
 
-            if ($validCount !== count($employeeIds)) {
+            if (empty($authUser->branch_id)) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'All allocated employees must be active members of your company.',
+                    'message' => 'Branch assignment is required to allocate employees.',
+                ], 422);
+            }
+
+            $empQuery->where('branch_id', $authUser->branch_id);
+
+            if ($empQuery->count() !== count($employeeIds)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'All allocated employees must be active members of your branch.',
                 ], 422);
             }
         }
